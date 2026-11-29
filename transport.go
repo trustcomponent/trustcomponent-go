@@ -2,6 +2,9 @@ package trustcomponent
 
 import (
 	"bytes"
+	"context"
+	cryptorand "crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"math/rand"
@@ -17,11 +20,13 @@ var (
 	uuidPattern         = regexp.MustCompile(`(?i)[0-9a-f]{8}-[0-9a-f-]{27}`)
 	warnedOperations    sync.Map
 	maxRetryAfterSecond = 60
+	writeMethods        = map[string]bool{http.MethodPost: true, http.MethodPut: true, http.MethodPatch: true, http.MethodDelete: true}
 )
 
 // transport is the single HTTP path of the SDK: it retries what the API reserves for retries (429 with Retry-After,
 // 502/503/504, no response at all), warns once per deprecated operation and turns every other non-2xx answer into an
-// *Error before the generated code sees it.
+// *Error before the generated code sees it. Every write carries an Idempotency-Key (the caller's or a new one) that
+// stays the same across the retries, so a retry never acts twice.
 type transport struct {
 	next                http.RoundTripper
 	apiKey, userAgent   string
@@ -40,8 +45,18 @@ func (t *transport) RoundTrip(original *http.Request) (*http.Response, error) {
 		}
 		original.Body.Close()
 	}
+	idempotencyKey := original.Header.Get("Idempotency-Key")
+	if scoped, ok := original.Context().Value(idempotencyKeyContext{}).(string); ok && idempotencyKey == "" && writeMethods[original.Method] {
+		idempotencyKey = scoped
+	}
+	if idempotencyKey == "" && writeMethods[original.Method] {
+		idempotencyKey = newIdempotencyKey()
+	}
 	for attempt := 0; ; attempt++ {
 		request := original.Clone(original.Context())
+		if idempotencyKey != "" {
+			request.Header.Set("Idempotency-Key", idempotencyKey)
+		}
 		if body != nil {
 			request.Body = io.NopCloser(bytes.NewReader(body))
 		}
@@ -138,4 +153,21 @@ func (t *transport) warnIfDeprecated(request *http.Request, response *http.Respo
 		message += " and will be switched off on " + sunset
 	}
 	t.logger(message + ". Update the TrustComponent SDK.")
+}
+
+func newIdempotencyKey() string {
+	b := make([]byte, 16)
+	_, _ = cryptorand.Read(b)
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	h := hex.EncodeToString(b)
+	return h[0:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
+}
+
+type idempotencyKeyContext struct{}
+
+// WithIdempotencyKey sends the writes made with this context with your own Idempotency-Key, e.g. your order number,
+// instead of a new one per call.
+func WithIdempotencyKey(ctx context.Context, key string) context.Context {
+	return context.WithValue(ctx, idempotencyKeyContext{}, key)
 }

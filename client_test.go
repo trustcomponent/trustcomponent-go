@@ -5,18 +5,22 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/trustcomponent/trustcomponent-go/api"
 )
 
 const testID = "cc2e2d5e-d1ef-4a7f-a7bd-dec5b37df47a"
 const ts = "2020-01-01T13:30:05.941Z"
 
-var result = `{"captchaId":"` + testID + `","verificationId":"` + testID + `","verificationPassed":true,"score":0.3,"decisionType":"STANDARD","decisionAction":"ALLOW",` +
-	`"gatewayFailoverActive":false,"riskScoringEnabled":true,"minimalDataModeEnabled":false,"origin":"https://example.com","ipAddress":"1.2.3.4","countryCode":"DE",` +
+var result = `{"captchaId":"` + testID + `","verificationId":"` + testID + `","isVerificationPassed":true,"score":0.3,"decisionType":"STANDARD","decisionAction":"ALLOW",` +
+	`"isGatewayFailoverActive":false,"isRiskScoringEnabled":true,"isMinimalDataModeEnabled":false,"origin":"https://example.com","ipAddress":"1.2.3.4","countryCode":"DE",` +
 	`"deviceFamily":"Desktop","operatingSystem":"Linux","browser":"Firefox","verificationStartedAt":"` + ts + `","verificationFinishedAt":"` + ts + `",` +
 	`"resultExpiresAt":"` + ts + `","resultFirstFetchedAt":"` + ts + `","resultLastFetchedAt":"` + ts + `"}`
 
@@ -69,7 +73,7 @@ func apiError(t *testing.T, err error) *Error {
 func TestSendsKeyUserAgentAndMetadataAndDecodesTheWidgetToken(t *testing.T) {
 	tc, f := start(t, ok(nil))
 	res, err := tc.Captcha.GetVerificationResult(context.Background(), token(true))
-	if err != nil || !res.GetVerificationPassed() {
+	if err != nil || !res.GetIsVerificationPassed() {
 		t.Fatalf("unexpected %v %v", res, err)
 	}
 	r := f.requests[0]
@@ -104,6 +108,35 @@ func TestRetries503And429WithRetryAfterThenSucceeds(t *testing.T) {
 	}
 	if len(f.requests) != 3 {
 		t.Fatalf("%d requests", len(f.requests))
+	}
+}
+
+func TestEveryWriteCarriesOneIdempotencyKeyTheSameOnEveryRetryAndAKeyOfTheCallerWins(t *testing.T) {
+	created := answer{201, nil, `{"validationRequestId":"` + testID + `","taxIdentifierId":"` + testID + `","status":"PENDING",` +
+		`"input":{"countryCode":"DE","rawValue":"DE123456789","scheme":"EU_VAT","normalizedValue":"DE123456789","customerMetadata":{}}}`}
+	tc, f := start(t, answer{503, nil, ""}, answer{502, nil, ""}, created, created, created, ok(nil))
+	params := *api.NewTaxValidationValidationCreateParams("DE", "DE123456789")
+	for _, key := range []string{"", "", "order-4711"} {
+		ctx := context.Background()
+		if key != "" {
+			ctx = WithIdempotencyKey(ctx, key)
+		}
+		if _, _, err := tc.TaxValidation.Validations.CreateValidation(ctx, testID).TaxValidationValidationCreateParams(params).Execute(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := tc.Captcha.Verifications.GetResult(context.Background(), testID).Execute(); err != nil {
+		t.Fatal(err)
+	}
+	keys := make([]string, len(f.requests))
+	for i, r := range f.requests {
+		keys[i] = r.Header.Get("Idempotency-Key")
+	}
+	if !regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`).MatchString(keys[0]) {
+		t.Fatalf("key %q", keys[0])
+	}
+	if keys[1] != keys[0] || keys[2] != keys[0] || keys[3] == keys[0] || keys[4] != "order-4711" || keys[5] != "" {
+		t.Fatalf("keys %v", keys)
 	}
 }
 
@@ -157,4 +190,14 @@ func TestADeprecatedOperationWarnsOnceARetiredOneAsksForAnUpdate(t *testing.T) {
 	if e := apiError(t, err); !e.IsOperationRetired() {
 		t.Fatalf("got %v", e)
 	}
+}
+
+func TestAnIntegrationThatIsNotNameSlashVersionFailsWhenTheClientIsBuilt(t *testing.T) {
+	New("ak_test", WithIntegration("trustcomponent-wordpress-plugin/1.2.3"))
+	defer func() {
+		if r := recover(); r == nil || !strings.Contains(fmt.Sprint(r), "integration must look like name/version") {
+			t.Fatalf("expected a panic about the integration, got %v", r)
+		}
+	}()
+	New("ak_test", WithIntegration("My Plugin"))
 }

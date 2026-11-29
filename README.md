@@ -20,7 +20,7 @@ import trustcomponent "github.com/trustcomponent/trustcomponent-go"
 
 tc := trustcomponent.New("ak_…")
 result, err := tc.Captcha.GetVerificationResult(ctx, r.FormValue("tc-verification-token"))
-if err == nil && result.VerificationPassed { /* … */ }
+if err == nil && result.IsVerificationPassed { /* … */ }
 ```
 
 Create the API key (`ak_…`) in the dashboard under the project's API keys, or under the agency's API keys to reach its client projects. The key decides which projects and modules the client can use.
@@ -34,7 +34,7 @@ projects, _, _ := tc.Platform.Projects.GetProjects(ctx).Execute()
 projectID := projects.Content[0].Id
 tc.Analytics.Websites.GetWebsites(ctx, projectID).Execute()
 tc.TaxValidation.Validations.CreateValidation(ctx, projectID).TaxValidationValidationCreateParams(*api.NewTaxValidationValidationCreateParams("DE", "DE811569869")).Execute()
-tc.Monitoring.Heartbeats.PingHeartbeat(ctx, serviceID, monitorID).Execute()
+tc.Monitoring.Monitors.PingHeartbeat(ctx, monitorID).Execute()
 tc.Platform.Events.GetEventsOfProject(ctx, projectID).Execute()
 ```
 
@@ -50,12 +50,17 @@ Options: `WithHost`, `WithTimeout`, `WithProxy`, `WithMaxRetries`, `WithDeprecat
 
 The SDK retries only what the API reserves for retries: `429` with `Retry-After`, `502`, `503`, `504` and a lost
 connection (2 retries by default). When the API marks an operation as deprecated, it logs one warning per operation.
+
+Every write (`POST`, `PUT`, `PATCH`, `DELETE`) carries an `Idempotency-Key`, a new one per call and the same one on each of
+its retries, so a retry after a lost answer never creates or deletes twice; a repeated answer carries
+`Idempotent-Replayed: true`. Pass your own key to make a call idempotent beyond one process, e.g. with your order number:
+`CreateValidation(trustcomponent.WithIdempotencyKey(ctx, "order-4711"), projectID).TaxValidationValidationCreateParams(params).Execute()`.
 Every request names the SDK in `User-Agent` and `TrustComponent-Sdk`, together with the integration you set.
 
 ## Errors
 
 Every error is a `*trustcomponent.Error` carrying the HTTP status and the stable `code` of the API:
-`IsInvalidRequest`, `IsAuthentication`, `IsPermission`, `IsPlanLimit`, `IsLocked`, `IsNotFound`, `IsConflict`, `IsGone`, `IsRateLimit`, `IsServer`, `IsOperationRetired`; no response at all is a `*trustcomponent.ConnectionError`, an invalid widget token `trustcomponent.ErrVerificationTokenInvalid`.
+`IsInvalidRequest`, `IsAuthentication`, `IsPermission`, `IsPaymentRequired`, `IsLocked`, `IsNotFound`, `IsConflict`, `IsGone`, `IsRateLimit`, `IsServer`, `IsOperationRetired`; no response at all is a `*trustcomponent.ConnectionError`, an invalid widget token `trustcomponent.ErrVerificationTokenInvalid`.
 
 ```go
 var tcErr *trustcomponent.Error
@@ -68,7 +73,7 @@ if errors.As(err, &tcErr) && tcErr.IsNotFound() {
 
 ## Support
 
-The GitHub repository of this SDK is a read-only mirror, generated from the TrustComponent API, so pull requests and
+The GitHub repository of this SDK is a read-only mirror of the released source, so pull requests and
 issues are not processed there. For questions and bug reports, write to mail@trustcomponent.com or contact support
 through https://www.trustcomponent.com.
 

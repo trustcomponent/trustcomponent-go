@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -80,14 +81,19 @@ func WithTransport(transport http.RoundTripper) Option {
 }
 
 // New creates a client for an API key (ak_…).
+var integrationPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,49}/\S{1,32}$`)
+
 func New(apiKey string, options ...Option) *Client {
 	apiKey = strings.TrimSpace(apiKey)
 	if apiKey == "" {
 		panic("trustcomponent: apiKey must not be empty")
 	}
-	s := settings{host: "https://api.trustcomponent.com", timeout: 10 * time.Second, maxRetries: 2, deprecationWarnings: true, logger: func(m string) { log.Print(m) }}
+	s := settings{host: "https://api.trustcomponent.com", timeout: 30 * time.Second, maxRetries: 2, deprecationWarnings: true, logger: func(m string) { log.Print(m) }}
 	for _, option := range options {
 		option(&s)
+	}
+	if s.integration != "" && !integrationPattern.MatchString(s.integration) {
+		panic("trustcomponent: integration must look like name/version, e.g. my-plugin/1.2.0")
 	}
 	next := s.transport
 	if next == nil {
@@ -118,7 +124,7 @@ func New(apiKey string, options ...Option) *Client {
 }
 
 func sdkHeader(integration string) string {
-	metadata := map[string]string{"sdk": "go", "version": Version, "api": apiVersion, "runtime": runtime.Version(), "os": runtime.GOOS}
+	metadata := map[string]string{"sdk": "go", "version": Version, "api": apiVersion, "runtime": "go/" + strings.TrimPrefix(runtime.Version(), "go"), "os": runtime.GOOS}
 	if integration != "" {
 		metadata["integration"] = integration
 	}
