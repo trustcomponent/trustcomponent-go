@@ -191,7 +191,7 @@ func TestADeprecatedOperationWarnsOnceARetiredOneAsksForAnUpdate(t *testing.T) {
 	if len(f.warnings) != 1 || !strings.Contains(f.warnings[0], "15 Jul 2027") {
 		t.Fatalf("warnings %v", f.warnings)
 	}
-	_, _, err := tc.Platform.Events.GetEvents(context.Background()).Execute()
+	_, _, err := tc.Platform.Projects.GetProjects(context.Background()).Execute()
 	if e := apiError(t, err); !e.IsOperationRetired() {
 		t.Fatalf("got %v", e)
 	}

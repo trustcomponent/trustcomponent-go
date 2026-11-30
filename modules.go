@@ -66,6 +66,6 @@ func newPlatformModule(client *api.APIClient) *PlatformModule {
 }
 
 // Version is the SDK version, also sent in the User-Agent.
-const Version = "0.0.1-beta.6"
+const Version = "0.0.1-beta.7"
 
-const apiVersion = "0.0.1-beta.6"
+const apiVersion = "0.0.1-beta.7"
