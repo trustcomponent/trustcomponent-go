@@ -1,6 +1,10 @@
 package trustcomponent
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/trustcomponent/trustcomponent-go/api"
+)
 
 // Error is every error the SDK returns for an answer of the API. Status is the HTTP status, Code the stable reason
 // of the API. Use errors.As(err, &tcErr) and the Is… helpers.
@@ -44,13 +48,9 @@ func (e *Error) IsServer() bool          { return e.Status >= 500 }
 // IsOperationRetired means the operation was switched off after its sunset; a newer SDK calls its successor.
 func (e *Error) IsOperationRetired() bool { return e.Status == 410 && e.Code == "operation_retired" }
 
-// ConnectionError means no response arrived: timeout, DNS, connection refused.
-type ConnectionError struct{ Cause error }
-
-func (e *ConnectionError) Error() string {
-	return "TrustComponent API not reachable: " + e.Cause.Error()
-}
-func (e *ConnectionError) Unwrap() error { return e.Cause }
+// ConnectionError means no usable response arrived: timeout, DNS, connection refused, TLS failure, or an answer that is
+// not one of the API (e.g. the page of a proxy). Cause is the original error.
+type ConnectionError = api.ConnectionError
 
 // ErrVerificationTokenInvalid is returned when a string is not a token of the TrustCaptcha widget.
 var ErrVerificationTokenInvalid = fmt.Errorf("the verification token is not a TrustCaptcha token")

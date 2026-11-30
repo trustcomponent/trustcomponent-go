@@ -59,8 +59,9 @@ Every request names the SDK in `User-Agent` and `TrustComponent-Sdk`, together w
 
 ## Errors
 
-Every error is a `*trustcomponent.Error` carrying the HTTP status and the stable `code` of the API:
-`IsInvalidRequest`, `IsAuthentication`, `IsPermission`, `IsPaymentRequired`, `IsLocked`, `IsNotFound`, `IsConflict`, `IsGone`, `IsRateLimit`, `IsServer`, `IsOperationRetired`; no response at all is a `*trustcomponent.ConnectionError`, an invalid widget token `trustcomponent.ErrVerificationTokenInvalid`.
+Every error answer of the API is a `*trustcomponent.Error` carrying the HTTP status and the stable `code` of the API:
+`IsInvalidRequest`, `IsAuthentication`, `IsPermission`, `IsPaymentRequired`, `IsLocked`, `IsNotFound`, `IsConflict`, `IsGone`, `IsRateLimit`, `IsServer`, `IsOperationRetired`; an invalid widget token is `trustcomponent.ErrVerificationTokenInvalid`.
+A `*trustcomponent.ConnectionError` means no usable answer arrived (timeout, DNS, connection refused, TLS failure, or an answer that is not one of the API, e.g. the page of a proxy); the original error is its `Cause` (`errors.Unwrap`).
 
 ```go
 var tcErr *trustcomponent.Error

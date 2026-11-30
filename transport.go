@@ -65,6 +65,13 @@ func (t *transport) RoundTrip(original *http.Request) (*http.Response, error) {
 		request.Header.Set("TrustComponent-Sdk", t.sdkHeader)
 
 		response, err := t.next.RoundTrip(request)
+		if err == nil && response.StatusCode >= 200 && response.StatusCode < 300 {
+			// read here, so a connection lost in the middle of the answer is retried like one lost before it
+			var data []byte
+			data, err = io.ReadAll(response.Body)
+			response.Body.Close()
+			response.Body = io.NopCloser(bytes.NewReader(data))
+		}
 		if err != nil {
 			if attempt < t.maxRetries && original.Context().Err() == nil {
 				if sleep(original, backoff(attempt)) {

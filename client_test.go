@@ -2,15 +2,20 @@ package trustcomponent
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/trustcomponent/trustcomponent-go/api"
@@ -200,4 +205,53 @@ func TestAnIntegrationThatIsNotNameSlashVersionFailsWhenTheClientIsBuilt(t *test
 		}
 	}()
 	New("ak_test", WithIntegration("My Plugin"))
+}
+
+func connectionError(t *testing.T, err error) *ConnectionError {
+	t.Helper()
+	var connErr *ConnectionError
+	if !errors.As(err, &connErr) || connErr.Cause == nil {
+		t.Fatalf("expected *ConnectionError with a cause, got %T %v", err, err)
+	}
+	return connErr
+}
+
+func TestAnUntrustedCertificateIsRetriedAndThenAConnectionErrorWithTheOriginalAsCause(t *testing.T) {
+	var handshakes atomic.Int32
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	server.Config.ErrorLog = log.New(io.Discard, "", 0)
+	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			handshakes.Add(1)
+		}
+	}
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	_, _, err := New("ak_test", WithHost(server.URL), WithMaxRetries(1)).Captcha.Verifications.GetResult(context.Background(), testID).Execute()
+	var unknownAuthority x509.UnknownAuthorityError
+	if e := connectionError(t, err); !errors.As(e.Cause, &unknownAuthority) {
+		t.Fatalf("cause %T %v", e.Cause, e.Cause)
+	}
+	if handshakes.Load() != 2 {
+		t.Fatalf("%d handshakes", handshakes.Load())
+	}
+}
+
+func TestAnUnreachableHostIsAConnectionError(t *testing.T) {
+	listener, _ := net.Listen("tcp", "127.0.0.1:0")
+	address := listener.Addr().String()
+	listener.Close()
+	_, _, err := New("ak_test", WithHost("http://"+address), WithMaxRetries(0)).Captcha.Verifications.GetResult(context.Background(), testID).Execute()
+	connectionError(t, err)
+}
+
+func TestAnAnswerThatCannotBeReadIsAConnectionErrorAndNotRetried(t *testing.T) {
+	tc, f := start(t, answer{200, nil, "<html>proxy login</html>"}, ok(nil))
+	_, _, err := tc.Captcha.Verifications.GetResult(context.Background(), testID).Execute()
+	if e := connectionError(t, err); !strings.Contains(e.Error(), "could not be read") {
+		t.Fatalf("got %v", e)
+	}
+	if len(f.requests) != 1 {
+		t.Fatalf("%d requests", len(f.requests))
+	}
 }

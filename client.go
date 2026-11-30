@@ -67,7 +67,7 @@ func WithDeprecationWarnings(enabled bool) Option {
 	return func(s *settings) { s.deprecationWarnings = enabled }
 }
 
-// WithIntegration names the plugin or product built on the SDK, e.g. "hugo-module/1.2.0".
+// WithIntegration names the plugin or application built on the SDK, e.g. "hugo-module/1.2.0".
 func WithIntegration(integration string) Option {
 	return func(s *settings) { s.integration = integration }
 }
