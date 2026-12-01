@@ -30,6 +30,8 @@ Create the API key (`ak_…`) in the dashboard under the project's API keys, or 
 The client is `module → resource → operation`, with the same names in every language:
 
 ```go
+import "github.com/trustcomponent/trustcomponent-go/api"
+
 projects, _, _ := tc.Platform.Projects.GetProjects(ctx).Execute()
 projectID := projects.Content[0].Id
 tc.Analytics.Websites.GetWebsites(ctx, projectID).Execute()
@@ -38,7 +40,10 @@ tc.Monitoring.Monitors.PingHeartbeat(ctx, monitorID).Execute()
 tc.Platform.Events.GetEventsOfProject(ctx, projectID).Execute()
 ```
 
-The full reference of every operation is at https://docs.trustcomponent.com.
+The full reference of every operation is at https://docs.trustcomponent.com/api/overview/. Guides per module:
+[TrustCaptcha](https://docs.trustcomponent.com/captcha/server/overview/), [TrustAnalytics](https://docs.trustcomponent.com/api/analytics/),
+[TrustMonitoring](https://docs.trustcomponent.com/api/monitoring/), [Trust VAT Checker](https://docs.trustcomponent.com/api/tax-validation/) (`taxValidation` in the client),
+[platform](https://docs.trustcomponent.com/api/platform/). Changes of every release: https://docs.trustcomponent.com/api/release-notes/.
 
 ## Configuration
 
@@ -52,8 +57,9 @@ The SDK retries only what the API reserves for retries: `429` with `Retry-After`
 connection (2 retries by default). When the API marks an operation as deprecated, it logs one warning per operation.
 
 Every write (`POST`, `PUT`, `PATCH`, `DELETE`) carries an `Idempotency-Key`, a new one per call and the same one on each of
-its retries, so a retry after a lost answer never creates or deletes twice; a repeated answer carries
-`Idempotent-Replayed: true`. Pass your own key to make a call idempotent beyond one process, e.g. with your order number:
+its retries. The VAT Checker answers a retried write with the stored first answer (`Idempotent-Replayed: true`), so a retry
+after a lost answer never creates or deletes twice; a server event batch is deduplicated by the id of each event, and a
+repeated heartbeat ping does no harm. Pass your own key to make a call idempotent beyond one process, e.g. with your order number:
 `CreateValidation(trustcomponent.WithIdempotencyKey(ctx, "order-4711"), projectID).TaxValidationValidationCreateParams(params).Execute()`.
 Every request names the SDK in `User-Agent` and `TrustComponent-Sdk`, together with the integration you set.
 
@@ -64,9 +70,16 @@ Every error answer of the API is a `*trustcomponent.Error` carrying the HTTP sta
 A `*trustcomponent.ConnectionError` means no usable answer arrived (timeout, DNS, connection refused, TLS failure, or an answer that is not one of the API, e.g. the page of a proxy); the original error is its `Cause` (`errors.Unwrap`).
 
 ```go
-var tcErr *trustcomponent.Error
-if errors.As(err, &tcErr) && tcErr.IsNotFound() {
-    // tcErr.Status, tcErr.Code
+result, err := tc.Captcha.GetVerificationResult(ctx, token)
+var connErr *trustcomponent.ConnectionError
+var apiErr *trustcomponent.Error
+switch {
+case err == nil:
+    // evaluate the result
+case errors.As(err, &connErr), errors.As(err, &apiErr) && apiErr.IsServer():
+    // TrustCaptcha unreachable: apply your failover decision
+default:
+    // not verified: reject
 }
 ```
 
